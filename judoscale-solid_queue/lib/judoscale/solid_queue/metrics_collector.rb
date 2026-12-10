@@ -35,9 +35,12 @@ module Judoscale
         end
         self.queues |= worker_queues.reject { |queue| queue.empty? || queue.include?("*") }
 
-        oldest_execution_time_by_queue = run_silently do
-          ::SolidQueue::ReadyExecution.group(:queue_name).minimum(:created_at)
+        ready_rows = run_silently do
+          ::SolidQueue::ReadyExecution.group(:queue_name)
+            .pluck(:queue_name, ::SolidQueue::ReadyExecution.arel_table[:created_at].minimum, Arel.star.count)
         end
+        oldest_execution_time_by_queue = ready_rows.to_h { |queue, created_at, _| [queue, created_at] }
+        depth_by_queue = ready_rows.to_h { |queue, _, depth| [queue, depth] }
         self.queues |= oldest_execution_time_by_queue.keys
 
         if track_busy_jobs?
@@ -56,6 +59,7 @@ module Judoscale
           latency_ms = 0 if latency_ms < 0
 
           metrics.push Metric.new(:qt, latency_ms, time, queue)
+          metrics.push Metric.new(:qd, depth_by_queue[queue] || 0, time, queue)
 
           if track_busy_jobs?
             busy_count = busy_count_by_queue[queue] || 0
