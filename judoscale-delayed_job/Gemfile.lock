@@ -1,15 +1,15 @@
 PATH
   remote: ../judoscale-ruby
   specs:
-    judoscale-ruby (1.16.1)
+    judoscale-ruby (1.17.0)
       logger
 
 PATH
   remote: .
   specs:
-    judoscale-delayed_job (1.16.1)
+    judoscale-delayed_job (1.17.0)
       delayed_job_active_record (>= 4.0)
-      judoscale-ruby (= 1.16.1)
+      judoscale-ruby (= 1.17.0)
 
 GEM
   remote: https://rubygems.org/
