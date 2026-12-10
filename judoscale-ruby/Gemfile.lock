@@ -1,7 +1,7 @@
 PATH
   remote: .
   specs:
-    judoscale-ruby (1.16.1)
+    judoscale-ruby (1.17.0)
       logger
 
 GEM

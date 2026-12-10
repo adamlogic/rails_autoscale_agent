@@ -1,14 +1,14 @@
 PATH
   remote: ../judoscale-ruby
   specs:
-    judoscale-ruby (1.16.1)
+    judoscale-ruby (1.17.0)
       logger
 
 PATH
   remote: .
   specs:
-    judoscale-resque (1.16.1)
-      judoscale-ruby (= 1.16.1)
+    judoscale-resque (1.17.0)
+      judoscale-ruby (= 1.17.0)
       resque (>= 2.0)
 
 GEM
