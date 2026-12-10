@@ -9,12 +9,13 @@ module Judoscale
     class MetricsCollector < Judoscale::JobMetricsCollector
       include ActiveRecordHelper
 
-      # Returns the oldest unlocked job, the count of locked (busy) jobs, and the oldest lock per queue in a single
-      # pass, since `delayed_jobs` has no index for any filter and each separate query scans the whole table.
-      # Locks older than the max run time were left by a worker that died, so they don't count as busy.
+      # Returns the oldest unlocked job, the count of unlocked jobs that are due, the count of locked (busy) jobs, and the
+      # oldest lock per queue in a single pass, since `delayed_jobs` has no index for any filter and each separate query
+      # scans the whole table. Locks older than the max run time were left by a worker that died, so they don't count as busy.
       METRICS_SQL = ActiveRecordHelper.cleanse_sql(<<~SQL)
         SELECT COALESCE(queue, 'default'),
           min(CASE WHEN locked_at IS NULL THEN run_at END),
+          sum(CASE WHEN locked_at IS NULL AND run_at <= :now THEN 1 ELSE 0 END),
           sum(CASE WHEN locked_at > :stale_lock_time THEN 1 ELSE 0 END),
           min(CASE WHEN locked_at > :stale_lock_time THEN locked_at END)
         FROM delayed_jobs
@@ -36,10 +37,11 @@ module Judoscale
         time = Time.now.utc
 
         stale_lock_time = time - ::Delayed::Worker.max_run_time
-        rows = select_rows_silently(::ActiveRecord::Base.sanitize_sql_array([METRICS_SQL, stale_lock_time: stale_lock_time]))
-        run_at_by_queue = rows.to_h { |queue, run_at, _, _| [queue, run_at] }
-        busy_count_by_queue = rows.to_h { |queue, _, busy_count, _| [queue, busy_count.to_i] }
-        locked_at_by_queue = rows.to_h { |queue, _, _, locked_at| [queue, locked_at] }
+        rows = select_rows_silently(::ActiveRecord::Base.sanitize_sql_array([METRICS_SQL, now: time, stale_lock_time: stale_lock_time]))
+        run_at_by_queue = rows.to_h { |queue, run_at, _, _, _| [queue, run_at] }
+        depth_by_queue = rows.to_h { |queue, _, depth, _, _| [queue, depth.to_i] }
+        busy_count_by_queue = rows.to_h { |queue, _, _, busy_count, _| [queue, busy_count.to_i] }
+        locked_at_by_queue = rows.to_h { |queue, _, _, _, locked_at| [queue, locked_at] }
         self.queues |= rows.map(&:first)
 
         queues.each do |queue|
@@ -50,6 +52,7 @@ module Judoscale
           latency_ms = 0 if latency_ms < 0
 
           metrics.push Metric.new(:qt, latency_ms, time, queue)
+          metrics.push Metric.new(:qd, depth_by_queue[queue] || 0, time, queue)
 
           if track_busy_jobs?
             busy_count = busy_count_by_queue[queue] || 0

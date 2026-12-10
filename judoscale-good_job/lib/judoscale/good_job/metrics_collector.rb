@@ -38,10 +38,13 @@ module Judoscale
           self.queues |= run_silently { @good_job_base_class.distinct.pluck(:queue_name) }
         end
 
-        # Read the oldest pending job and the count and oldest start of running jobs per queue in one scan of
-        # unfinished jobs, so busy job tracking adds no queries. Running means performed but not finished, matching GoodJob's
-        # `running` scope on v3's Execution and v4.2+'s Job (v4.0-4.1 checked advisory locks).
-        # The finished_at condition lets postgres use the indexes.
+        # Read the oldest pending job, the count of pending jobs that are due, and the count and oldest start of running
+        # jobs per queue in one scan of unfinished jobs, so queue depth and busy job tracking add no queries. Running means
+        # performed but not finished, matching GoodJob's `running` scope on v3's Execution and v4.2+'s Job (v4.0-4.1
+        # checked advisory locks). The finished_at condition lets postgres use the indexes.
+        depth_sql = ::ActiveRecord::Base.sanitize_sql_array([
+          "count(*) FILTER (WHERE performed_at IS NULL AND coalesce(scheduled_at, created_at) <= ?)", time
+        ])
         rows = run_silently do
           @good_job_base_class
             .where(finished_at: nil)
@@ -49,13 +52,15 @@ module Judoscale
             .pluck(
               :queue_name,
               Arel.sql("min(coalesce(scheduled_at, created_at)) FILTER (WHERE performed_at IS NULL)"),
+              Arel.sql(depth_sql),
               Arel.sql("count(*) FILTER (WHERE performed_at IS NOT NULL)"),
               Arel.sql("min(performed_at)")
             )
         end
-        oldest_execution_time_by_queue = rows.to_h { |queue, run_at, _, _| [queue, run_at] }
-        busy_count_by_queue = rows.to_h { |queue, _, busy_count, _| [queue, busy_count] }
-        oldest_performed_at_by_queue = rows.to_h { |queue, _, _, performed_at| [queue, performed_at] }
+        oldest_execution_time_by_queue = rows.to_h { |queue, run_at, _, _, _| [queue, run_at] }
+        depth_by_queue = rows.to_h { |queue, _, depth, _, _| [queue, depth] }
+        busy_count_by_queue = rows.to_h { |queue, _, _, busy_count, _| [queue, busy_count] }
+        oldest_performed_at_by_queue = rows.to_h { |queue, _, _, _, performed_at| [queue, performed_at] }
         self.queues |= rows.map(&:first)
 
         queues.each do |queue|
@@ -66,6 +71,7 @@ module Judoscale
           latency_ms = 0 if latency_ms < 0
 
           metrics.push Metric.new(:qt, latency_ms, time, queue)
+          metrics.push Metric.new(:qd, depth_by_queue[queue] || 0, time, queue)
 
           if track_busy_jobs?
             busy_count = busy_count_by_queue[queue] || 0

@@ -42,8 +42,8 @@ module Judoscale
 
         metrics = subject.collect
 
-        _(metrics.map(&:queue_name).sort).must_equal %w[default low memory_hog]
-        _(metrics.map(&:value)).must_equal [0, 0, 0]
+        _(metrics.map(&:queue_name).uniq.sort).must_equal %w[default low memory_hog]
+        _(metrics.map(&:value)).must_equal [0, 0, 0, 0, 0, 0]
       end
 
       it "collects latency for each queue, using the oldest enqueued job" do
@@ -60,10 +60,10 @@ module Judoscale
           subject.collect
         end
 
-        _(metrics.size).must_equal 2
-        _(metrics.map(&:queue_name).sort).must_equal %w[default high]
+        _(metrics.size).must_equal 4
+        _(metrics.map(&:queue_name).uniq.sort).must_equal %w[default high]
 
-        metrics_hash = metrics.map { |m| [m.queue_name, m] }.to_h
+        metrics_hash = metrics.select { |m| m.identifier == :qt }.to_h { |m| [m.queue_name, m] }
 
         _(metrics_hash["default"].queue_name).must_equal "default"
         _(metrics_hash["default"].value).must_be_within_delta 150, 1
@@ -71,6 +71,9 @@ module Judoscale
         _(metrics_hash["high"].queue_name).must_equal "high"
         _(metrics_hash["high"].value).must_be_within_delta 0, 1
         _(metrics_hash["high"].identifier).must_equal :qt
+
+        depths = metrics.select { |m| m.identifier == :qd }.to_h { |m| [m.queue_name, m.value] }
+        _(depths).must_equal({"default" => 2, "high" => 1})
       end
 
       it "always collects for known queues" do
@@ -78,20 +81,20 @@ module Judoscale
 
         metrics = subject.collect
 
-        _(metrics.size).must_equal 1
+        _(metrics.size).must_equal 2
         _(metrics[0].queue_name).must_equal "high"
 
         Delayable.set(queue: "default").perform_later
 
         metrics = subject.collect
 
-        _(metrics.map(&:queue_name).sort).must_equal %w[default high]
+        _(metrics.map(&:queue_name).uniq.sort).must_equal %w[default high]
 
         clear_enqueued_jobs
         metrics = subject.collect
 
-        _(metrics.size).must_equal 2
-        _(metrics.map(&:queue_name).sort).must_equal %w[default high]
+        _(metrics.size).must_equal 4
+        _(metrics.map(&:queue_name).uniq.sort).must_equal %w[default high]
       end
 
       it "always collects for queues with completed jobs" do
@@ -103,7 +106,7 @@ module Judoscale
         freeze_time(now - 0.15) { Delayable.set(queue: "default").perform_later }
         metrics = freeze_time(now) { subject.collect }
 
-        _(metrics.size).must_equal 1
+        _(metrics.size).must_equal 2
         _(metrics[0].queue_name).must_equal "default"
         _(metrics[0].value).must_be_within_delta 150, 1
 
@@ -112,9 +115,11 @@ module Judoscale
 
         metrics = subject.collect
 
-        _(metrics.size).must_equal 1
+        _(metrics.size).must_equal 2
         _(metrics[0].queue_name).must_equal "default"
         _(metrics[0].value).must_equal 0
+        _(metrics[1].identifier).must_equal :qd
+        _(metrics[1].value).must_equal 0
       end
 
       it "ignores future jobs" do
@@ -122,9 +127,11 @@ module Judoscale
 
         metrics = subject.collect
 
-        _(metrics.size).must_equal 1
+        _(metrics.size).must_equal 2
         _(metrics[0].queue_name).must_equal "default"
         _(metrics[0].value).must_equal 0
+        _(metrics[1].identifier).must_equal :qd
+        _(metrics[1].value).must_equal 0
       end
 
       it "ignores claimed jobs being processed" do
@@ -137,9 +144,11 @@ module Judoscale
 
         metrics = subject.collect
 
-        _(metrics.size).must_equal 1
+        _(metrics.size).must_equal 2
         _(metrics[0].queue_name).must_equal "default"
         _(metrics[0].value).must_equal 0
+        _(metrics[1].identifier).must_equal :qd
+        _(metrics[1].value).must_equal 0
       end
 
       it "ignores failed jobs waiting on retry (re-scheduled via Active Job)" do
@@ -152,9 +161,11 @@ module Judoscale
 
         metrics = subject.collect
 
-        _(metrics.size).must_equal 1
+        _(metrics.size).must_equal 2
         _(metrics[0].queue_name).must_equal "default"
         _(metrics[0].value).must_equal 0
+        _(metrics[1].identifier).must_equal :qd
+        _(metrics[1].value).must_equal 0
       end
 
       it "ignores failed jobs" do
@@ -172,9 +183,11 @@ module Judoscale
 
         metrics = subject.collect
 
-        _(metrics.size).must_equal 1
+        _(metrics.size).must_equal 2
         _(metrics[0].queue_name).must_equal "default"
         _(metrics[0].value).must_equal 0
+        _(metrics[1].identifier).must_equal :qd
+        _(metrics[1].value).must_equal 0
       end
 
       it "collects metrics for jobs without a queue name" do
@@ -184,7 +197,7 @@ module Judoscale
           subject.collect
         end
 
-        _(metrics.size).must_equal 1
+        _(metrics.size).must_equal 2
         _(metrics[0].queue_name).must_equal "default"
         _(metrics[0].value).must_be_within_delta 0, 1
       end
@@ -195,7 +208,7 @@ module Judoscale
 
           subject.collect
 
-          _(log_string).must_match %r{solid_queue-qt.default=\d+ms}
+          _(log_string).must_match %r{solid_queue-qt.default=\d+ms solid_queue-qd.default=1}
           _(log_string).wont_match %r{solid_queue-busy}
         end
       end
@@ -208,12 +221,14 @@ module Judoscale
 
           metrics = subject.collect
 
-          _(metrics.size).must_equal 3
-          _(metrics[1].value).must_equal 1
-          _(metrics[1].queue_name).must_equal "default"
-          _(metrics[1].identifier).must_equal :busy
+          _(metrics.size).must_equal 4
+          _(metrics[1].value).must_equal 0
+          _(metrics[1].identifier).must_equal :qd
+          _(metrics[2].value).must_equal 1
           _(metrics[2].queue_name).must_equal "default"
-          _(metrics[2].identifier).must_equal :bt
+          _(metrics[2].identifier).must_equal :busy
+          _(metrics[3].queue_name).must_equal "default"
+          _(metrics[3].identifier).must_equal :bt
         end
       end
 
@@ -246,7 +261,7 @@ module Judoscale
 
             subject.collect
 
-            _(log_string).must_match %r{solid_queue-qt.default=.+ solid_queue-busy.default=1 solid_queue-bt.default=\d+ms}
+            _(log_string).must_match %r{solid_queue-qt.default=.+ solid_queue-qd.default=0 solid_queue-busy.default=1 solid_queue-bt.default=\d+ms}
           end
         end
       end
@@ -258,7 +273,7 @@ module Judoscale
 
         metrics = subject.collect
 
-        _(metrics.size).must_equal 1
+        _(metrics.size).must_equal 2
         _(metrics[0].queue_name).must_equal "default"
       end
 
@@ -270,7 +285,7 @@ module Judoscale
 
           metrics = subject.collect
 
-          queue_names = metrics.map(&:queue_name).sort
+          queue_names = metrics.map(&:queue_name).uniq.sort
           _(queue_names.size).must_equal 2
           _(queue_names[0]).must_equal "low"
           _(queue_names[1]).must_be :start_with?, "low-"
@@ -283,7 +298,7 @@ module Judoscale
 
           metrics = subject.collect
 
-          _(metrics.map(&:queue_name)).must_equal %w[low ultra]
+          _(metrics.map(&:queue_name)).must_equal %w[low low ultra ultra]
         end
       end
 
@@ -293,7 +308,7 @@ module Judoscale
 
           metrics = subject.collect
 
-          _(metrics.map(&:queue_name)).must_equal %w[low high]
+          _(metrics.map(&:queue_name)).must_equal %w[low low high high]
           _(log_string).must_match %r{SolidQueue metrics reporting only 2 queues max, skipping the rest \(1\)}
         end
       end

@@ -41,18 +41,25 @@ module Judoscale
         end
 
         metrics = freeze_time now do
+          Delayable.new.delay(queue: "default").perform
           Delayable.new.delay(queue: "high").perform
 
           subject.collect
         end
 
-        _(metrics.size).must_equal 2
+        _(metrics.size).must_equal 4
         _(metrics[0].queue_name).must_equal "default"
         _(metrics[0].value).must_be_within_delta 150, 1
         _(metrics[0].identifier).must_equal :qt
-        _(metrics[1].queue_name).must_equal "high"
-        _(metrics[1].value).must_be_within_delta 0, 1
-        _(metrics[1].identifier).must_equal :qt
+        _(metrics[1].queue_name).must_equal "default"
+        _(metrics[1].value).must_equal 2
+        _(metrics[1].identifier).must_equal :qd
+        _(metrics[2].queue_name).must_equal "high"
+        _(metrics[2].value).must_be_within_delta 0, 1
+        _(metrics[2].identifier).must_equal :qt
+        _(metrics[3].queue_name).must_equal "high"
+        _(metrics[3].value).must_equal 1
+        _(metrics[3].identifier).must_equal :qd
       end
 
       it "always collects for known queues" do
@@ -64,13 +71,13 @@ module Judoscale
 
         metrics = subject.collect
 
-        _(metrics.size).must_equal 1
+        _(metrics.size).must_equal 2
         _(metrics[0].queue_name).must_equal "default"
 
         clear_enqueued_jobs
         metrics = subject.collect
 
-        _(metrics.size).must_equal 1
+        _(metrics.size).must_equal 2
         _(metrics[0].queue_name).must_equal "default"
       end
 
@@ -79,9 +86,11 @@ module Judoscale
 
         metrics = subject.collect
 
-        _(metrics.size).must_equal 1
+        _(metrics.size).must_equal 2
         _(metrics[0].queue_name).must_equal "default"
         _(metrics[0].value).must_equal 0
+        _(metrics[1].identifier).must_equal :qd
+        _(metrics[1].value).must_equal 0
       end
 
       it "collects metrics for jobs without a queue name" do
@@ -91,7 +100,7 @@ module Judoscale
           subject.collect
         end
 
-        _(metrics.size).must_equal 1
+        _(metrics.size).must_equal 2
         _(metrics[0].queue_name).must_equal "default"
         _(metrics[0].value).must_be_within_delta 0, 1
       end
@@ -102,7 +111,7 @@ module Judoscale
 
           subject.collect
 
-          _(log_string).must_match %r{delayed_job-qt.default=\d+ms}
+          _(log_string).must_match %r{delayed_job-qt.default=\d+ms delayed_job-qd.default=1}
           _(log_string).wont_match %r{delayed_job-busy}
         end
       end
@@ -119,7 +128,7 @@ module Judoscale
           metrics = subject.collect
 
           metrics = metrics.to_h { |m| [[m.queue_name, m.identifier], m.value] }
-          _(metrics.size).must_equal 6
+          _(metrics.size).must_equal 8
           _(metrics[["default", :busy]]).must_equal 2
           _(metrics[["high", :busy]]).must_equal 1
         end
@@ -151,8 +160,10 @@ module Judoscale
           metrics = subject.collect.to_h { |m| [[m.queue_name, m.identifier], m.value] }
 
           _(metrics[["default", :qt]]).must_be :<, 1000
+          _(metrics[["default", :qd]]).must_equal 1
           _(metrics[["default", :busy]]).must_equal 1
           _(metrics[["low", :qt]]).must_equal 0
+          _(metrics[["low", :qd]]).must_equal 0
           _(metrics[["low", :busy]]).must_equal 1
         end
       end
@@ -190,7 +201,7 @@ module Judoscale
 
             subject.collect
 
-            _(log_string).must_match %r{delayed_job-qt.default=.+ delayed_job-busy.default=1 delayed_job-bt.default=\d+ms}
+            _(log_string).must_match %r{delayed_job-qt.default=.+ delayed_job-qd.default=0 delayed_job-busy.default=1 delayed_job-bt.default=\d+ms}
           end
         end
       end
@@ -202,7 +213,7 @@ module Judoscale
 
         metrics = subject.collect
 
-        _(metrics.size).must_equal 1
+        _(metrics.size).must_equal 2
         _(metrics[0].queue_name).must_equal "default"
       end
 
@@ -214,9 +225,9 @@ module Judoscale
 
           metrics = subject.collect
 
-          _(metrics.size).must_equal 2
+          _(metrics.size).must_equal 4
           _(metrics[0].queue_name).must_equal "low"
-          _(metrics[1].queue_name).must_be :start_with?, "low-"
+          _(metrics[2].queue_name).must_be :start_with?, "low-"
         end
       end
 
@@ -226,7 +237,7 @@ module Judoscale
 
           metrics = subject.collect
 
-          _(metrics.map(&:queue_name)).must_equal %w[low ultra]
+          _(metrics.map(&:queue_name)).must_equal %w[low low ultra ultra]
         end
       end
 
@@ -236,7 +247,7 @@ module Judoscale
 
           metrics = subject.collect
 
-          _(metrics.map(&:queue_name)).must_equal %w[low high]
+          _(metrics.map(&:queue_name)).must_equal %w[low low high high]
           _(log_string).must_match %r{DelayedJob metrics reporting only 2 queues max, skipping the rest \(1\)}
         end
       end

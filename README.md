@@ -103,10 +103,10 @@ Judoscale aggregates and stores this information to power the autoscaler algorit
 | adapter               | queue time | queue depth | busy              | busy time         |
 | --------------------- | ---------- | ----------- | ----------------- | ----------------- |
 | judoscale-sidekiq     | ✅         | ✅          | ✅                | ✅                |
-| judoscale-solid_queue | ✅         | ❌          | ✅                | ✅                |
+| judoscale-solid_queue | ✅         | ✅          | ✅                | ✅                |
 | judoscale-resque      | ✅         | ✅          | ✅                | ✅                |
-| judoscale-delayed_job | ✅         | ❌          | ✅                | ✅                |
-| judoscale-good_job    | ✅         | ❌          | ✅                | ✅                |
+| judoscale-delayed_job | ✅         | ✅          | ✅                | ✅                |
+| judoscale-good_job    | ✅         | ✅          | ✅                | ✅                |
 | judoscale-que         | ✅         | ❌          | ✅                | ❌                |
 | judoscale-shoryuken   | ❌         | ✅          | ❌                | ❌                |
 
